@@ -190,10 +190,13 @@
 
     .controls {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 10px;
       margin-top: 10px;
     }
+    .controls .play-btn { white-space: nowrap; }
+    .controls .bpm-control { min-width: 200px; }
     .play-btn {
       background: linear-gradient(180deg, #6b3a20, #5a2a15);
       border: 2px solid #8a5a3a;
@@ -213,6 +216,31 @@
       border-color: #aa4040;
     }
 
+    .repeat-toggle {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #3a2518;
+      border: 2px solid #5a3a28;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 15px;
+      font-weight: 600;
+      color: #c4a080;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .repeat-toggle input {
+      width: 18px;
+      height: 18px;
+      accent-color: #d4a574;
+      cursor: pointer;
+    }
+    .repeat-toggle:has(input:checked) {
+      background: #6b3a20;
+      border-color: #d4a574;
+      color: #fff;
+    }
     .bpm-control {
       flex: 1;
       display: flex;
@@ -565,6 +593,10 @@
           placeholder="예: 도 레 미 파 솔 라 시 도&#10;반음: 도# 레# 파# 솔# 라#&#10;옥타브: 도1 레2 미3 (1=낮은, 2=가운데, 3=높은)"></textarea>
         <div class="controls">
           <button class="play-btn" id="playBtn" onclick="togglePlay()">재생</button>
+          <label class="repeat-toggle">
+            <input type="checkbox" id="repeatToggle" onchange="localStorage.setItem('melodyRepeat', this.checked)">
+            <span>반복</span>
+          </label>
           <div class="bpm-control">
             <label>BPM</label>
             <input type="range" class="bpm-slider" id="bpmSlider" min="40" max="200" value="90" oninput="updateBpm(this.value)">
@@ -955,9 +987,16 @@
       const btn = document.getElementById('playBtn');
       btn.textContent = '정지';
       btn.classList.add('stopping');
+      playMelodyRound(notes, 1);
+    }
 
+    function playMelodyRound(notes, round) {
+      playTimeouts = [];
+      // BPM은 매 회차 시작 시 다시 읽어서 반복 중에도 조절 가능
       const bpm = parseInt(document.getElementById('bpmSlider').value);
       const interval = 60000 / bpm;
+      const repeat = document.getElementById('repeatToggle').checked;
+      const roundLabel = repeat ? ` · ${round}회째` : '';
 
       notes.forEach((note, i) => {
         const tid = setTimeout(() => {
@@ -966,7 +1005,7 @@
             playCelloNote(freq, Math.min(interval / 1000 * 0.9, 1.5), note.name, note.octave);
           }
           document.getElementById('nowPlaying').innerHTML =
-            `<span class="current">${note.display}</span> (${i + 1}/${notes.length})`;
+            `<span class="current">${note.display}</span> (${i + 1}/${notes.length}${roundLabel})`;
 
           // 해당 버튼 하이라이트
           const noteBtn = document.querySelector(`.note-btn[data-note="${note.name}"][data-octave="${note.octave}"]`);
@@ -976,7 +1015,16 @@
           }
 
           if (i === notes.length - 1) {
-            setTimeout(() => stopPlay(), interval);
+            const endTid = setTimeout(() => {
+              if (!isPlaying) return;
+              // 반복 체크는 끝나는 시점에 확인 → 재생 중에 켜고 끌 수 있음
+              if (document.getElementById('repeatToggle').checked) {
+                playMelodyRound(notes, round + 1);
+              } else {
+                stopPlay();
+              }
+            }, interval);
+            playTimeouts.push(endTid);
           }
         }, i * interval);
         playTimeouts.push(tid);
@@ -1437,6 +1485,8 @@
 
     // 저장된 피드백 모드 복원
     setFeedbackMode(feedbackMode);
+    // 저장된 반복 설정 복원
+    document.getElementById('repeatToggle').checked = localStorage.getItem('melodyRepeat') === 'true';
 
     // 페이지 로드 시 샘플 자동 로딩
     document.getElementById('sampleStatus').textContent = '로딩 중...';
