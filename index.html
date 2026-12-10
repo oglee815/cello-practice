@@ -157,6 +157,17 @@
       color: #d4a574;
       margin-bottom: 8px;
     }
+    .melody-preset {
+      width: 100%;
+      background: #2a1a10;
+      border: 2px solid #5a3a28;
+      border-radius: 10px;
+      color: #e8d5c4;
+      padding: 10px 12px;
+      font-size: 16px;
+      margin-bottom: 8px;
+    }
+    .melody-preset:focus { outline: none; border-color: #d4a574; }
     .text-input-area {
       width: 100%;
       min-height: 60px;
@@ -544,6 +555,12 @@
     <div class="tab-content" id="tab-melody">
       <div class="text-input-section" style="padding-top:16px">
         <h3>멜로디 입력</h3>
+        <select class="melody-preset" id="melodyPreset" onchange="applyMelodyPreset(this.value)">
+          <option value="">기본 멜로디 선택...</option>
+          <option value="도1 레1 미1 파1 솔1 라1 시1">가장 낮은 도레미파솔라시</option>
+          <option value="도2 레2 미2 파2 솔2 라2 시2">그 다음 낮은 도레미파솔라시</option>
+          <option value="도3 레3 미3 파3 솔3 라3 시3">가장 높은 도레미파솔라시</option>
+        </select>
         <textarea class="text-input-area" id="melodyInput"
           placeholder="예: 도 레 미 파 솔 라 시 도&#10;반음: 도# 레# 파# 솔# 라#&#10;옥타브: 도1 레2 미3 (1=낮은, 2=가운데, 3=높은)"></textarea>
         <div class="controls">
@@ -974,6 +991,12 @@
       btn.textContent = '재생';
       btn.classList.remove('stopping');
       document.getElementById('nowPlaying').textContent = '';
+    }
+
+    function applyMelodyPreset(value) {
+      if (!value) return;
+      if (isPlaying) stopPlay();
+      document.getElementById('melodyInput').value = value;
     }
 
     function updateBpm(val) {
