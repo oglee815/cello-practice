@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#2c1810">
   <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <title>첼로 연습</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -33,6 +35,20 @@
       color: #d4a574;
       letter-spacing: 2px;
     }
+    .install-btn {
+      display: block;
+      width: 100%;
+      margin-top: 12px;
+      padding: 14px;
+      background: #d4a574;
+      border: none;
+      border-radius: 10px;
+      color: #2c1810;
+      font-size: 17px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .install-btn[hidden] { display: none; }
     header p {
       font-size: 12px;
       color: #8a7060;
@@ -567,6 +583,7 @@
         <button class="sound-toggle-btn" id="btnSynth" onclick="setSoundMode(false)">합성음</button>
         <span class="sample-status" id="sampleStatus"></span>
       </div>
+      <button class="install-btn" id="installBtn" onclick="installApp()" hidden>앱 설치하기</button>
     </header>
 
     <div class="tab-nav">
@@ -1061,7 +1078,7 @@
       document.getElementById('tab-' + name).classList.add('active');
       if (name === 'quiz') buildQuizAnswerGrid();
       if (name === 'tuner') startTuner();
-      else if (typeof tunerRunning !== 'undefined' && tunerRunning) stopTuner();
+      else stopTuner();
     }
 
     // === 퀴즈 ===
@@ -1227,6 +1244,9 @@
     // === 튜너 ===
     let tunerRunning = false;
     let tunerStream = null;
+    let tunerSource = null;
+    let tunerRequestId = 0;   // 권한 응답을 기다리는 사이 탭을 떠난 요청을 무효화
+    let tunerDenied = false;
     let tunerAnalyser = null;
     let tunerRaf = null;
     let tunerBuf = null;
@@ -1335,20 +1355,38 @@
 
     async function startTuner() {
       if (tunerRunning) return;
-      document.getElementById('tunerStatus').textContent = '마이크 연결 중...';
+      const requestId = ++tunerRequestId;
+      const statusEl = document.getElementById('tunerStatus');
+      statusEl.textContent = '마이크 연결 중...';
+      let stream;
       try {
-        tunerStream = await navigator.mediaDevices.getUserMedia({
+        stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
         });
       } catch (e) {
-        document.getElementById('tunerStatus').textContent = '마이크 권한을 허용해주세요';
+        if (requestId !== tunerRequestId) return;
+        tunerDenied = e.name === 'NotAllowedError';
+        statusEl.textContent = tunerDenied
+          ? '마이크 권한을 허용해주세요'
+          : '마이크를 사용할 수 없습니다. 다른 앱이 사용 중인지 확인해주세요';
         return;
       }
+      if (requestId !== tunerRequestId) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
+      tunerDenied = false;
+      tunerStream = stream;
+      stream.getAudioTracks()[0].onended = () => {
+        if (tunerStream !== stream) return;
+        stopTuner();
+        statusEl.textContent = '마이크 연결이 끊겼습니다. 튜너 탭을 다시 눌러주세요';
+      };
       const ctx = getAudioCtx();
-      const source = ctx.createMediaStreamSource(tunerStream);
+      tunerSource = ctx.createMediaStreamSource(tunerStream);
       tunerAnalyser = ctx.createAnalyser();
       tunerAnalyser.fftSize = 4096; // 첼로 저음(C2=65Hz)까지 감지
-      source.connect(tunerAnalyser);
+      tunerSource.connect(tunerAnalyser);
       tunerBuf = new Float32Array(tunerAnalyser.fftSize);
 
       tunerRunning = true;
@@ -1358,11 +1396,16 @@
     }
 
     function stopTuner() {
+      tunerRequestId++;
       tunerRunning = false;
       if (tunerRaf) cancelAnimationFrame(tunerRaf);
       if (tunerStream) {
         tunerStream.getTracks().forEach(t => t.stop());
         tunerStream = null;
+      }
+      if (tunerSource) {
+        tunerSource.disconnect();
+        tunerSource = null;
       }
       tunerAnalyser = null;
       document.getElementById('tunerNote').textContent = '-';
@@ -1497,6 +1540,46 @@
       document.getElementById('sampleStatus').textContent = '로드 실패';
       setSoundMode(false);
     });
+
+    // 화면에서 벗어나면 마이크와 오디오를 놓아 다른 앱과 충돌하지 않게 한다
+    async function handleVisibility() {
+      const tunerOpen = document.getElementById('tab-tuner').classList.contains('active');
+      if (document.hidden) {
+        stopTuner();
+        if (audioCtx && !isPlaying) audioCtx.suspend();
+        return;
+      }
+      if (!tunerOpen) return;
+      if (tunerDenied) {
+        // 거부한 사용자에게 권한 창을 반복해서 띄우지 않는다
+        document.getElementById('tunerStatus').textContent = '마이크 권한을 허용해주세요';
+        try {
+          const perm = await navigator.permissions.query({ name: 'microphone' });
+          if (perm.state !== 'granted' || document.hidden) return;
+        } catch (e) { return; }
+      }
+      startTuner();
+    }
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    // 앱 설치
+    let installPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      installPrompt = e;
+      document.getElementById('installBtn').hidden = false;
+    });
+    window.addEventListener('appinstalled', () => {
+      installPrompt = null;
+      document.getElementById('installBtn').hidden = true;
+    });
+    async function installApp() {
+      if (!installPrompt) return;
+      const prompt = installPrompt;
+      installPrompt = null;
+      document.getElementById('installBtn').hidden = true;
+      await prompt.prompt();
+    }
 
     // Service Worker 등록
     if ('serviceWorker' in navigator) {
